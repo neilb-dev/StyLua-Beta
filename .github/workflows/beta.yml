@@ -1,0 +1,108 @@
+name: Build and release StyLua Beta
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*-beta.*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test and check formatting
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check beta tag against Cargo.toml
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
+          test "$GITHUB_REF_NAME" = "v$version"
+      - run: cargo fmt --all -- --check
+      - run: cargo test --locked --all-features
+        env:
+          INSTA_UPDATE: "no"
+
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, platform: linux-x86_64, target: x86_64-unknown-linux-gnu }
+          - { runner: ubuntu-24.04-arm, platform: linux-aarch64, target: aarch64-unknown-linux-gnu }
+          - { runner: windows-2025, platform: windows-x86_64, target: x86_64-pc-windows-msvc }
+          - { runner: windows-11-arm, platform: windows-aarch64, target: aarch64-pc-windows-msvc }
+          - { runner: macos-15, platform: macos-aarch64, target: aarch64-apple-darwin }
+          - { runner: macos-15-intel, platform: macos-x86_64, target: x86_64-apple-darwin }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo build --release --locked --all-features --bin stylua --target ${{ matrix.target }}
+      - name: Verify the binary and package it
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary=stylua
+          if [[ "$RUNNER_OS" == Windows ]]; then binary=stylua.exe; fi
+          mkdir staging
+          cp "target/${{ matrix.target }}/release/$binary" LICENSE.md LUAU-EXPORTS.md staging/
+          cd staging
+          "./$binary" --version
+          printf 'export const n=2\nexport local a=1\nexport function f() return a+n end\n' |
+            "./$binary" --verify - > ../formatted.luau
+          grep -q '^export function f()' ../formatted.luau
+          "./$binary" --syntax Luau --check --verify ../formatted.luau
+          archive="../stylua-${{ matrix.platform }}.zip"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            7z a "$archive" "$binary" LICENSE.md LUAU-EXPORTS.md
+          else
+            zip "$archive" "$binary" LICENSE.md LUAU-EXPORTS.md
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stylua-${{ matrix.platform }}
+          path: stylua-${{ matrix.platform }}.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub prerelease
+    needs: [test, build]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'neilb-dev/StyLua-Beta'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: stylua-*
+          path: dist
+          merge-multiple: true
+      - name: Check all six archives and publish
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for file in stylua-{windows,linux,macos}-{x86_64,aarch64}.zip; do
+            unzip -t "$file"
+          done
+          sha256sum *.zip > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" *.zip SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+            --title "StyLua Beta ${GITHUB_REF_NAME#v}" \
+            --notes 'Formats Luau `export function`, `export local`, and `export const`. Download the ZIP for your OS and architecture. Use x86_64 for Intel or AMD and aarch64 for ARM64 including Apple silicon. Extract the binary and set `stylua.styluaPath` in VS Code to its absolute path. See LUAU-EXPORTS.md in the archive for setup and known limitations.'

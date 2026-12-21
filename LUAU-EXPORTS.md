@@ -1,17 +1,24 @@
 # Luau module exports in StyLua
 
-This local fork is based on [StyLua 2.7.0](https://github.com/JohnnyMorganz/StyLua/tree/v2.7.0). It supports the [Luau export by value syntax](https://rfcs.luau.org/export-keyword.html) in default and Luau modes. The executable reports the upstream version. Select it by path.
+This fork is based on [StyLua 2.7.0](https://github.com/JohnnyMorganz/StyLua/tree/v2.7.0). It supports the [Luau export by value syntax](https://rfcs.luau.org/export-keyword.html) in default and Luau modes.
 
-## Try it on Windows
+## Install in VS Code
 
-1. In VS Code, open the supplied `VSCode-Demo` folder as a folder. Open `Math.luau`.
-2. Press **Shift+Alt+F**. The sample is intentionally unformatted. You should see the function expand onto three lines.
-3. To use the fork in another project, merge the demo's `.vscode/settings.json` into that project's settings. Keep existing overrides you need. Update `stylua.styluaPath` if you move the executable. Use an absolute path with forward slashes.
-4. Run **Developer: Reload Window** in the command palette. If prompted for a formatter, pick **StyLua** by JohnnyMorganz. Check that the language mode is **Luau**.
+1. Download a ZIP from [Releases](https://github.com/neilb-dev/StyLua-Beta/releases). Choose `x86_64` for Intel and AMD, or `aarch64` for ARM64 and Apple silicon.
+2. Extract the archive and run the included binary with `--version` to confirm the beta version.
+3. Install the **StyLua** extension by JohnnyMorganz. Merge the following settings into your VS Code settings, replacing the example path with the absolute path to your executable.
 
-The demo uses **StyLua** and **Luau Language Server** by JohnnyMorganz. The formatter reads Luau syntax directly. In a Luau-only project, use `syntax = "Luau"` in `stylua.toml` to avoid ambiguities with other Lua versions. You can also use the default `All` mode.
+```json
+{
+    "stylua.styluaPath": "C:/Tools/StyLua-Beta/stylua.exe",
+    "stylua.verify": true,
+    "[luau]": { "editor.defaultFormatter": "JohnnyMorganz.stylua" }
+}
+```
 
-The demo enables Luau LSP's default flag set and turns off Roblox flag syncing so published values cannot turn features back off. It explicitly enables both export flags. If your project's LSP flags already work, you only need the StyLua and `[luau]` entries. `stylua.verify` adds an output check before the editor replaces the document.
+Run **Developer: Reload Window** and then **Format Document** in a Luau file. In Luau-only projects, setting `syntax = "Luau"` in `stylua.toml` avoids ambiguities with other Lua versions.
+
+If your version of Luau LSP requires flags for exports, merge `"LuauExportValueSyntax": "true"` and `"LuauExportValueTypecheck": "true"` into `luau-lsp.fflags.override`. The formatter itself needs no flags.
 
 ## Example
 
@@ -37,3 +44,9 @@ cargo test --locked --all-features --test test_luau_exports
 The Windows executable is `target/release/stylua.exe`. The parser is full_moon. Luau LSP handles its own feature flags and type checking independently. Future syntax and unrelated experimental grammar such as user-defined classes may need separate parser and formatter support.
 
 On Windows, seven built-in StyLua language server tests for file paths also fail on the unmodified upstream version. The VS Code StyLua extension uses the command-line formatter over standard input.
+
+## Maintainer releases
+
+Pull requests targeting `main`, pushes to `main`, and manual runs test the code and build six downloadable artifacts. The fork keeps upstream workflows inactive in `.github/upstream-workflows`.
+
+For a new beta, update the package version in `Cargo.toml` and `Cargo.lock`, push the change to `main`, and wait for green checks. Push a matching tag such as `v2.7.0-beta.2` at the tested commit. The tag workflow checks the version, repeats the tests and builds, then publishes a GitHub prerelease with the ZIP files and `SHA256SUMS.txt`. No external package registries or extra credentials are required.

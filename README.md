@@ -1,6 +1,14 @@
-> **Local Luau export fork of StyLua 2.7.0**
->
-> This branch enables Luau by default and formats `export function`, `export local`, and `export const` with full_moon 3.2.0. See [VS Code setup and build instructions](LUAU-EXPORTS.md). The release links below point to upstream StyLua.
+# StyLua Beta
+
+[![Build and release](https://github.com/neilb-dev/StyLua-Beta/actions/workflows/beta.yml/badge.svg?branch=main)](https://github.com/neilb-dev/StyLua-Beta/actions/workflows/beta.yml)
+
+This fork enables Luau by default and formats `export function`, `export local`, and `export const` using full_moon 3.2.0.
+
+**[Download a beta for Windows, macOS or Linux](https://github.com/neilb-dev/StyLua-Beta/releases)** · [VS Code setup and build instructions](LUAU-EXPORTS.md)
+
+The original StyLua documentation follows. Its installation links point to upstream builds.
+
+---
 
 <div align="center">
 	<h1>
