@@ -49,7 +49,7 @@ On Windows, seven built-in StyLua language server tests for file paths also fail
 
 Use `neilb-dev/StyLua-Beta` on `main` in Codex Cloud. In an environment with stable Rust and Cargo, run `cargo fetch --locked` during setup. Start with `cargo test --locked --all-features --test test_luau_exports`. Run `cargo fmt --all -- --check` and `cargo test --locked --all-features` before proposing a change.
 
-The [daily compatibility workflow](https://github.com/neilb-dev/StyLua-Beta/actions/workflows/maintenance.yml) runs at 11:23 UTC and supports **Run workflow**. Check the run summary for new releases of StyLua, full_moon, Luau and Luau LSP. Version differences produce warnings. A failing export test, checksum, formatting check or Luau LSP analysis fails the job. The workflow has read-only access.
+The [daily compatibility workflow](https://github.com/neilb-dev/StyLua-Beta/actions/workflows/maintenance.yml) runs at 11:23 UTC and supports **Run workflow**. Check the run summary for new releases of StyLua, full_moon, Luau and Luau LSP. Version differences produce warnings. A failing export test, checksum, formatting check or Luau LSP analysis fails the job. The compatibility job has read-only access. Separate jobs report upstream changes and failures when Issues is enabled. See [automation setup](.github/AUTOMATION.md) for optional pull requests, merging and releases.
 
 When reviewing an update, add examples to `tests/test_luau_exports.rs` and extend `tests/fixtures/module-exports.luau` as needed. The workflow reads the StyLua base version and full_moon dependency from Cargo. Update the Luau and Luau LSP baselines in `maintenance.yml` after reviewing their changes.
 
