@@ -1,6 +1,7 @@
 # StyLua Beta
 
 [![Build and release](https://github.com/neilb-dev/StyLua-Beta/actions/workflows/beta.yml/badge.svg?branch=main)](https://github.com/neilb-dev/StyLua-Beta/actions/workflows/beta.yml)
+[![Daily Luau compatibility](https://github.com/neilb-dev/StyLua-Beta/actions/workflows/maintenance.yml/badge.svg)](https://github.com/neilb-dev/StyLua-Beta/actions/workflows/maintenance.yml)
 
 This fork enables Luau by default and formats `export function`, `export local`, and `export const` using full_moon 3.2.0.
 

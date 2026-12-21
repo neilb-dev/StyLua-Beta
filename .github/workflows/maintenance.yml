@@ -1,0 +1,70 @@
+name: Daily Luau compatibility
+
+on:
+  schedule:
+    - cron: '23 11 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare upstream releases and verify the Luau LSP download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/JohnnyMorganz/luau-lsp/releases/latest > "$RUNNER_TEMP/lsp.json"
+          lsp=$(jq -er '.tag_name' "$RUNNER_TEMP/lsp.json")
+          stylua=$(gh api repos/JohnnyMorganz/StyLua/releases/latest --jq .tag_name)
+          luau=$(gh api repos/luau-lang/luau/releases/latest --jq .tag_name)
+          moon=$(curl -fsSL --retry 3 -A "StyLua-Beta ($GITHUB_SERVER_URL/$GITHUB_REPOSITORY)" \
+            https://crates.io/api/v1/crates/full_moon | jq -er '.crate.max_stable_version')
+          locked=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock","rb"))["package"] if p["name"]=="full_moon"))')
+          base=$(cargo metadata --no-deps --locked --format-version 1 | jq -er '.packages[0].version | split("-")[0]')
+          report() {
+            local result=Current
+            if [[ "$2" != "$3" ]]; then
+              result="Review update"
+              echo "::warning::$1 changed from $2 to $3"
+            fi
+            echo "| [$1]($4) | $2 | $3 | $result |" >> "$GITHUB_STEP_SUMMARY"
+          }
+          echo '## Upstream releases' >> "$GITHUB_STEP_SUMMARY"
+          echo '| Project | Reviewed | Latest | Status |' >> "$GITHUB_STEP_SUMMARY"
+          echo '| --- | --- | --- | --- |' >> "$GITHUB_STEP_SUMMARY"
+          report StyLua "v$base" "$stylua" https://github.com/JohnnyMorganz/StyLua/releases
+          report full_moon "$locked" "$moon" https://crates.io/crates/full_moon
+          report Luau 0.751 "$luau" https://github.com/luau-lang/luau/releases
+          report Luau-LSP 1.71.0 "$lsp" https://github.com/JohnnyMorganz/luau-lsp/releases
+          cd "$RUNNER_TEMP"
+          asset=$(jq -ec '.assets[] | select(.name=="luau-lsp-linux-x86_64.zip")' lsp.json)
+          digest=$(jq -er '.digest' <<< "$asset")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          curl -fsSL --retry 3 "$(jq -er .browser_download_url <<< "$asset")" -o lsp.zip
+          echo "${digest#sha256:}  lsp.zip" | sha256sum -c -
+          unzip -p lsp.zip luau-lsp > luau-lsp
+          chmod +x luau-lsp
+      - name: Test module exports and build StyLua
+        run: |
+          cargo test --locked --all-features --test test_luau_exports
+          cargo build --locked --all-features --bin stylua
+      - name: Check the original and formatted module with Luau LSP
+        run: |
+          set -euo pipefail
+          before=tests/fixtures/module-exports.luau
+          after="$RUNNER_TEMP/formatted.luau"
+          target/debug/stylua --syntax Luau --verify - < "$before" > "$after"
+          target/debug/stylua --syntax Luau --verify --check "$after"
+          for file in "$before" "$after"; do
+            "$RUNNER_TEMP/luau-lsp" analyze --platform=standard \
+              --flag:LuauExportValueSyntax=true --flag:LuauExportValueTypecheck=true "$file"
+          done
+          echo 'Export tests, repeat formatting and Luau LSP analysis passed.' >> "$GITHUB_STEP_SUMMARY"

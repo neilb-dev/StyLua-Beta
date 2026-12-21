@@ -45,6 +45,14 @@ The Windows executable is `target/release/stylua.exe`. The parser is full_moon. 
 
 On Windows, seven built-in StyLua language server tests for file paths also fail on the unmodified upstream version. The VS Code StyLua extension uses the command-line formatter over standard input.
 
+## Cloud development and daily checks
+
+Use `neilb-dev/StyLua-Beta` on `main` in Codex Cloud. In an environment with stable Rust and Cargo, run `cargo fetch --locked` during setup. Start with `cargo test --locked --all-features --test test_luau_exports`. Run `cargo fmt --all -- --check` and `cargo test --locked --all-features` before proposing a change.
+
+The [daily compatibility workflow](https://github.com/neilb-dev/StyLua-Beta/actions/workflows/maintenance.yml) runs at 11:23 UTC and supports **Run workflow**. Check the run summary for new releases of StyLua, full_moon, Luau and Luau LSP. Version differences produce warnings. A failing export test, checksum, formatting check or Luau LSP analysis fails the job. The workflow has read-only access.
+
+When reviewing an update, add examples to `tests/test_luau_exports.rs` and extend `tests/fixtures/module-exports.luau` as needed. The workflow reads the StyLua base version and full_moon dependency from Cargo. Update the Luau and Luau LSP baselines in `maintenance.yml` after reviewing their changes.
+
 ## Maintainer releases
 
 Pull requests targeting `main`, pushes to `main`, and manual runs test the code and build six downloadable artifacts. The fork keeps upstream workflows inactive in `.github/upstream-workflows`.
