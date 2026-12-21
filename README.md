@@ -1,3 +1,7 @@
+> **Local Luau export fork of StyLua 2.7.0**
+>
+> This branch enables Luau by default and formats `export function`, `export local`, and `export const` with full_moon 3.2.0. See [VS Code setup and build instructions](LUAU-EXPORTS.md). The release links below point to upstream StyLua.
+
 <div align="center">
 	<h1>
 		StyLua<br>

@@ -739,6 +739,39 @@ define_update_trivia!(Stmt, |this, leading, trailing| {
         #[cfg(feature = "luau")]
         Stmt::TypeDeclaration(stmt) => Stmt::TypeDeclaration(stmt.update_trivia(leading, trailing)),
         #[cfg(feature = "luau")]
+        Stmt::ExportedLocalAssignment(stmt) => {
+            let export = stmt.export_token().update_leading_trivia(leading);
+            let assignment = stmt.local_assignment().update_trailing_trivia(trailing);
+            Stmt::ExportedLocalAssignment(Box::new(
+                stmt.to_owned()
+                    .with_export_token(export)
+                    .with_local_assignment(assignment),
+            ))
+        }
+        #[cfg(feature = "luau")]
+        Stmt::ExportedConstAssignment(stmt) => {
+            let export = stmt.export_token().update_leading_trivia(leading);
+            let assignment = stmt.const_assignment().update_trailing_trivia(trailing);
+            Stmt::ExportedConstAssignment(Box::new(
+                stmt.to_owned()
+                    .with_export_token(export)
+                    .with_const_assignment(assignment),
+            ))
+        }
+        #[cfg(feature = "luau")]
+        Stmt::ExportedFunction(stmt) => {
+            let body = stmt.body().update_trailing_trivia(trailing);
+            let mut attributes: Vec<_> = stmt.attributes().cloned().collect();
+            let updated = if let Some(first) = attributes.first_mut() {
+                *first = first.update_leading_trivia(leading);
+                stmt.to_owned().with_attributes(attributes)
+            } else {
+                stmt.to_owned()
+                    .with_export_token(stmt.export_token().update_leading_trivia(leading))
+            };
+            Stmt::ExportedFunction(Box::new(updated.with_body(body)))
+        }
+        #[cfg(feature = "luau")]
         Stmt::ExportedTypeFunction(stmt) => {
             let export_token = stmt.export_token().update_leading_trivia(leading);
             let type_function = stmt.type_function().update_trailing_trivia(trailing);

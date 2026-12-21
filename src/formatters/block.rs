@@ -442,6 +442,36 @@ fn stmt_remove_leading_newlines(stmt: Stmt) -> Stmt {
         }
 
         #[cfg(feature = "luau")]
+        Stmt::ExportedLocalAssignment(stmt) => {
+            update_first_token!(
+                ExportedLocalAssignment,
+                stmt,
+                stmt.export_token(),
+                with_export_token
+            )
+        }
+        #[cfg(feature = "luau")]
+        Stmt::ExportedConstAssignment(stmt) => {
+            update_first_token!(
+                ExportedConstAssignment,
+                stmt,
+                stmt.export_token(),
+                with_export_token
+            )
+        }
+        #[cfg(feature = "luau")]
+        Stmt::ExportedFunction(stmt) => {
+            if let Some(attributes) = strip_attribute_leading_newlines(stmt.attributes()) {
+                return Stmt::ExportedFunction(Box::new(stmt.with_attributes(attributes)));
+            }
+            update_first_token!(
+                ExportedFunction,
+                stmt,
+                stmt.export_token(),
+                with_export_token
+            )
+        }
+        #[cfg(feature = "luau")]
         Stmt::ExportedTypeDeclaration(exported_type_declaration) => update_first_token!(
             ExportedTypeDeclaration,
             exported_type_declaration,
@@ -547,6 +577,18 @@ fn stmt_ends_with_identifier_or_parentheses(stmt: &Stmt) -> bool {
             Some(pair) => expression_ends_with_identifier_or_parentheses(pair.value()),
             None => false,
         },
+        #[cfg(feature = "luau")]
+        Stmt::ExportedLocalAssignment(stmt) => stmt
+            .local_assignment()
+            .expressions()
+            .last()
+            .is_some_and(|pair| expression_ends_with_identifier_or_parentheses(pair.value())),
+        #[cfg(feature = "luau")]
+        Stmt::ExportedConstAssignment(stmt) => stmt
+            .const_assignment()
+            .expressions()
+            .last()
+            .is_some_and(|pair| expression_ends_with_identifier_or_parentheses(pair.value())),
         Stmt::FunctionCall(_) => true,
         Stmt::Repeat(repeat) => expression_ends_with_identifier_or_parentheses(repeat.until()),
         _ => false,

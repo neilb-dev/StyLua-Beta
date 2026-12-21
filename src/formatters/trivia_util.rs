@@ -1027,6 +1027,16 @@ pub fn get_stmt_trailing_trivia(stmt: Stmt) -> (Stmt, Vec<Token>) {
             (Stmt::TypeDeclaration(type_declaration), trailing_trivia)
         }
         #[cfg(feature = "luau")]
+        Stmt::ExportedLocalAssignment(_)
+        | Stmt::ExportedConstAssignment(_)
+        | Stmt::ExportedFunction(_) => {
+            let trailing = stmt.surrounding_trivia().1.into_iter().cloned().collect();
+            (
+                stmt.update_trailing_trivia(FormatTriviaType::Replace(vec![])),
+                trailing,
+            )
+        }
+        #[cfg(feature = "luau")]
         Stmt::ExportedTypeFunction(stmt) => {
             let (type_function, trailing_trivia) = take_trailing_trivia(stmt.type_function());
             (

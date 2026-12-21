@@ -4,7 +4,9 @@ use crate::{
     },
     fmt_symbol,
     formatters::{
-        assignment::hang_equal_token,
+        assignment::{
+            format_const_assignment_no_trivia, format_local_assignment_no_trivia, hang_equal_token,
+        },
         expression::format_expression,
         functions::format_function_body,
         general::{
@@ -26,7 +28,8 @@ use crate::{
 };
 use full_moon::ast::{
     luau::{
-        ConditionBinding, ExportedTypeDeclaration, ExportedTypeFunction, GenericDeclaration,
+        ConditionBinding, ExportedConstAssignment, ExportedFunction, ExportedLocalAssignment,
+        ExportedTypeDeclaration, ExportedTypeFunction, GenericDeclaration,
         GenericDeclarationParameter, GenericParameterInfo, IndexedTypeInfo, LuauAttribute,
         TypeArgument, TypeAssertion, TypeDeclaration, TypeField, TypeFieldKey, TypeFunction,
         TypeInfo, TypeInstantiation, TypeIntersection, TypeSpecifier, TypeUnion,
@@ -1589,18 +1592,24 @@ pub fn format_type_instantiation(
         .with_types(types)
 }
 
-pub fn format_exported_type_declaration(
-    ctx: &Context,
-    exported_type_declaration: &ExportedTypeDeclaration,
-    shape: Shape,
-) -> ExportedTypeDeclaration {
-    // Calculate trivia
-    let shape = shape.reset();
-    let leading_trivia = vec![create_indent_trivia(ctx, shape)];
+// A line comment between declaration tokens must end before the next token.
+fn separate_declaration_token(ctx: &Context, token: TokenReference) -> TokenReference {
+    if !token.has_trailing_comments(CommentSearch::All) {
+        return token;
+    }
+    let mut trivia = token.trailing_comments();
+    trivia.push(if token.has_trailing_comments(CommentSearch::Single) {
+        create_newline_trivia(ctx)
+    } else {
+        Token::new(TokenType::spaces(1))
+    });
+    token.update_trailing_trivia(FormatTriviaType::Replace(trivia))
+}
 
-    let export_token = format_symbol(
+fn format_export_token(ctx: &Context, token: &TokenReference, shape: Shape) -> TokenReference {
+    let export = format_symbol(
         ctx,
-        exported_type_declaration.export_token(),
+        token,
         &TokenReference::new(
             vec![],
             Token::new(TokenType::Identifier {
@@ -1610,7 +1619,75 @@ pub fn format_exported_type_declaration(
         ),
         shape,
     )
-    .update_leading_trivia(FormatTriviaType::Append(leading_trivia));
+    .update_leading_trivia(FormatTriviaType::Append(vec![create_indent_trivia(
+        ctx, shape,
+    )]));
+    separate_declaration_token(ctx, export)
+}
+
+pub fn format_exported_local_assignment(
+    ctx: &Context,
+    stmt: &ExportedLocalAssignment,
+    shape: Shape,
+) -> ExportedLocalAssignment {
+    let export = format_export_token(ctx, stmt.export_token(), shape);
+    let assignment =
+        format_local_assignment_no_trivia(ctx, stmt.local_assignment(), shape + "export ".len())
+            .update_trailing_trivia(FormatTriviaType::Append(vec![create_newline_trivia(ctx)]));
+    let local = separate_declaration_token(ctx, assignment.local_token().clone());
+    ExportedLocalAssignment::new(assignment.with_local_token(local)).with_export_token(export)
+}
+
+pub fn format_exported_const_assignment(
+    ctx: &Context,
+    stmt: &ExportedConstAssignment,
+    shape: Shape,
+) -> ExportedConstAssignment {
+    let export = format_export_token(ctx, stmt.export_token(), shape);
+    let assignment =
+        format_const_assignment_no_trivia(ctx, stmt.const_assignment(), shape + "export ".len())
+            .update_trailing_trivia(FormatTriviaType::Append(vec![create_newline_trivia(ctx)]));
+    let constant = separate_declaration_token(ctx, assignment.const_token().clone());
+    ExportedConstAssignment::new(assignment.with_const_token(constant)).with_export_token(export)
+}
+
+pub fn format_exported_function(
+    ctx: &Context,
+    stmt: &ExportedFunction,
+    shape: Shape,
+) -> ExportedFunction {
+    let attributes = stmt
+        .attributes()
+        .map(|attribute| {
+            format_luau_attribute(ctx, attribute, shape).update_trivia(
+                FormatTriviaType::Append(vec![create_indent_trivia(ctx, shape)]),
+                FormatTriviaType::Append(vec![create_newline_trivia(ctx)]),
+            )
+        })
+        .collect();
+    let export = format_export_token(ctx, stmt.export_token(), shape);
+    let function = fmt_symbol!(ctx, stmt.function_token(), "function ", shape);
+    let name = format_token_reference(ctx, stmt.name(), shape).update_trailing_trivia(
+        FormatTriviaType::Append(vec![create_function_definition_trivia(ctx)]),
+    );
+    let shape = shape + ("export function ".len() + strip_trivia(&name).to_string().len());
+    let body = format_function_body(ctx, stmt.body(), shape)
+        .update_trailing_trivia(FormatTriviaType::Append(vec![create_newline_trivia(ctx)]));
+    ExportedFunction::new(separate_declaration_token(ctx, name))
+        .with_attributes(attributes)
+        .with_export_token(export)
+        .with_function_token(separate_declaration_token(ctx, function))
+        .with_body(body)
+}
+
+pub fn format_exported_type_declaration(
+    ctx: &Context,
+    exported_type_declaration: &ExportedTypeDeclaration,
+    shape: Shape,
+) -> ExportedTypeDeclaration {
+    // Calculate trivia
+    let shape = shape.reset();
+    let export_token = format_export_token(ctx, exported_type_declaration.export_token(), shape);
     let type_declaration = format_type_declaration(
         ctx,
         exported_type_declaration.type_declaration(),
@@ -1631,21 +1708,7 @@ pub fn format_exported_type_function(
 ) -> ExportedTypeFunction {
     // Calculate trivia
     let shape = shape.reset();
-    let leading_trivia = vec![create_indent_trivia(ctx, shape)];
-
-    let export_token = format_symbol(
-        ctx,
-        exported_type_function.export_token(),
-        &TokenReference::new(
-            vec![],
-            Token::new(TokenType::Identifier {
-                identifier: "export".into(),
-            }),
-            vec![Token::new(TokenType::spaces(1))],
-        ),
-        shape,
-    )
-    .update_leading_trivia(FormatTriviaType::Append(leading_trivia));
+    let export_token = format_export_token(ctx, exported_type_function.export_token(), shape);
     let type_function = format_type_function(
         ctx,
         exported_type_function.type_function(),

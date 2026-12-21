@@ -8,6 +8,7 @@ use crate::formatters::functions::format_const_function;
 use crate::formatters::goto::{format_goto, format_goto_no_trivia, format_label};
 #[cfg(feature = "luau")]
 use crate::formatters::luau::{
+    format_exported_const_assignment, format_exported_function, format_exported_local_assignment,
     format_exported_type_declaration, format_exported_type_function, format_if_condition_binding,
     format_type_declaration_stmt, format_type_function_stmt, format_type_specifier,
     if_condition_binding_width,
@@ -1055,8 +1056,8 @@ pub(crate) mod stmt_block {
     #[cfg(feature = "luau")]
     use full_moon::ast::luau::TypeFunction;
     use full_moon::ast::{
-        Call, Expression, Field, FunctionArgs, FunctionCall, Index, Prefix, Stmt, Suffix,
-        TableConstructor,
+        punctuated::Punctuated, Call, Expression, Field, FunctionArgs, FunctionCall, Index, Prefix,
+        Stmt, Suffix, TableConstructor,
     };
 
     fn format_table_constructor_block(
@@ -1242,6 +1243,20 @@ pub(crate) mod stmt_block {
         }
     }
 
+    fn format_assignment_expressions(
+        ctx: &Context,
+        expressions: &Punctuated<Expression>,
+        block_shape: Shape,
+    ) -> Punctuated<Expression> {
+        expressions
+            .pairs()
+            .map(|pair| {
+                pair.to_owned()
+                    .map(|expression| format_expression_block(ctx, &expression, block_shape))
+            })
+            .collect()
+    }
+
     /// Only formats a block within the statement
     pub(crate) fn format_stmt_block(ctx: &Context, stmt: &Stmt, shape: Shape) -> Stmt {
         let block_shape = shape.reset().increment_block_indent();
@@ -1250,15 +1265,8 @@ pub(crate) mod stmt_block {
         match stmt {
             Stmt::Assignment(assignment) => {
                 // TODO: var?
-                let expressions = assignment
-                    .expressions()
-                    .pairs()
-                    .map(|pair| {
-                        pair.to_owned().map(|expression| {
-                            format_expression_block(ctx, &expression, block_shape)
-                        })
-                    })
-                    .collect();
+                let expressions =
+                    format_assignment_expressions(ctx, assignment.expressions(), block_shape);
 
                 Stmt::Assignment(assignment.to_owned().with_expressions(expressions))
             }
@@ -1305,15 +1313,8 @@ pub(crate) mod stmt_block {
                 ))
             }
             Stmt::LocalAssignment(assignment) => {
-                let expressions = assignment
-                    .expressions()
-                    .pairs()
-                    .map(|pair| {
-                        pair.to_owned().map(|expression| {
-                            format_expression_block(ctx, &expression, block_shape)
-                        })
-                    })
-                    .collect();
+                let expressions =
+                    format_assignment_expressions(ctx, assignment.expressions(), block_shape);
 
                 Stmt::LocalAssignment(assignment.to_owned().with_expressions(expressions))
             }
@@ -1341,15 +1342,8 @@ pub(crate) mod stmt_block {
             }
             #[cfg(feature = "luau")]
             Stmt::ConstAssignment(const_assignment) => {
-                let expressions = const_assignment
-                    .expressions()
-                    .pairs()
-                    .map(|pair| {
-                        pair.to_owned().map(|expression| {
-                            format_expression_block(ctx, &expression, block_shape)
-                        })
-                    })
-                    .collect();
+                let expressions =
+                    format_assignment_expressions(ctx, const_assignment.expressions(), block_shape);
                 Stmt::ConstAssignment(const_assignment.to_owned().with_expressions(expressions))
             }
             #[cfg(feature = "luau")]
@@ -1357,6 +1351,32 @@ pub(crate) mod stmt_block {
                 let block = format_block(ctx, const_function.body().block(), block_shape);
                 let body = const_function.body().to_owned().with_block(block);
                 Stmt::ConstFunction(Box::new(const_function.to_owned().with_body(body)))
+            }
+            #[cfg(feature = "luau")]
+            Stmt::ExportedLocalAssignment(stmt) => {
+                let assignment = stmt.local_assignment();
+                let expressions =
+                    format_assignment_expressions(ctx, assignment.expressions(), block_shape);
+                Stmt::ExportedLocalAssignment(Box::new(
+                    stmt.to_owned()
+                        .with_local_assignment(assignment.clone().with_expressions(expressions)),
+                ))
+            }
+            #[cfg(feature = "luau")]
+            Stmt::ExportedConstAssignment(stmt) => {
+                let assignment = stmt.const_assignment();
+                let expressions =
+                    format_assignment_expressions(ctx, assignment.expressions(), block_shape);
+                Stmt::ExportedConstAssignment(Box::new(
+                    stmt.to_owned()
+                        .with_const_assignment(assignment.clone().with_expressions(expressions)),
+                ))
+            }
+            #[cfg(feature = "luau")]
+            Stmt::ExportedFunction(stmt) => {
+                let block = format_block(ctx, stmt.body().block(), block_shape);
+                let body = stmt.body().clone().with_block(block);
+                Stmt::ExportedFunction(Box::new(stmt.to_owned().with_body(body)))
             }
             #[cfg(feature = "luau")]
             Stmt::ExportedTypeDeclaration(node) => Stmt::ExportedTypeDeclaration(node.to_owned()),
@@ -1412,6 +1432,9 @@ pub fn format_stmt(ctx: &Context, stmt: &Stmt, shape: Shape) -> Stmt {
         #[cfg(any(feature = "luau", feature = "cfxlua"))] CompoundAssignment = format_compound_assignment,
         #[cfg(feature = "luau")] ConstAssignment = format_const_assignment,
         #[cfg(feature = "luau")] ConstFunction = format_const_function,
+        #[cfg(feature = "luau")] ExportedLocalAssignment = format_exported_local_assignment,
+        #[cfg(feature = "luau")] ExportedConstAssignment = format_exported_const_assignment,
+        #[cfg(feature = "luau")] ExportedFunction = format_exported_function,
         #[cfg(feature = "luau")] ExportedTypeDeclaration = format_exported_type_declaration,
         #[cfg(feature = "luau")] TypeDeclaration = format_type_declaration_stmt,
         #[cfg(feature = "luau")] ExportedTypeFunction = format_exported_type_function,
