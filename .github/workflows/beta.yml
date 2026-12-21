@@ -16,16 +16,28 @@ jobs:
     name: Test and check formatting
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - id: version
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AUTO_RELEASE == 'true'
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[0].version')
+          previous=$(git show HEAD^:Cargo.toml | python3 -c 'import sys,tomllib; print(tomllib.loads(sys.stdin.read())["package"]["version"])')
+          if [[ "$version" != "$previous" && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]; then
+            echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          fi
       - name: Check beta tag against Cargo.toml
         if: github.ref_type == 'tag'
         run: |
           version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
           test "$GITHUB_REF_NAME" = "v$version"
+      - run: python3 .github/test_automation.py
       - run: cargo fmt --all -- --check
       - run: cargo test --locked --all-features
         env:
@@ -81,7 +93,7 @@ jobs:
   release:
     name: Publish GitHub prerelease
     needs: [test, build]
-    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'neilb-dev/StyLua-Beta'
+    if: github.event_name == 'push' && (github.ref_type == 'tag' || needs.test.outputs.tag != '') && github.repository == 'neilb-dev/StyLua-Beta'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -95,6 +107,7 @@ jobs:
       - name: Check all six archives and publish
         working-directory: dist
         env:
+          AUTO_TAG: ${{ needs.test.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -102,7 +115,12 @@ jobs:
             unzip -t "$file"
           done
           sha256sum *.zip > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" *.zip SHA256SUMS.txt \
+          tag=$GITHUB_REF_NAME
+          if [[ -n "$AUTO_TAG" ]]; then
+            tag=$AUTO_TAG
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
+          fi
+          gh release create "$tag" *.zip SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
-            --title "StyLua Beta ${GITHUB_REF_NAME#v}" \
+            --title "StyLua Beta ${tag#v}" \
             --notes 'Formats Luau `export function`, `export local`, and `export const`. Download the ZIP for your OS and architecture. Use x86_64 for Intel or AMD and aarch64 for ARM64 including Apple silicon. Extract the binary and set `stylua.styluaPath` in VS Code to its absolute path. See LUAU-EXPORTS.md in the archive for setup and known limitations.'

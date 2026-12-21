@@ -85,3 +85,11 @@ fn invalid_exports_are_rejected() {
         assert!(format_code(source, Config::default(), None, OutputVerification::Full).is_err());
     }
 }
+
+#[test]
+fn daily_compatibility_module() {
+    check(
+        include_str!("fixtures/module-exports.luau"),
+        &include_str!("fixtures/module-exports.expected.luau").replace("\r\n", "\n"),
+    );
+}

@@ -12,11 +12,15 @@ jobs:
   compatibility:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      updates: ${{ steps.compare.outputs.updates }}
+      diagnostics: ${{ steps.exports.outputs.diagnostics }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Compare upstream releases and verify the Luau LSP download
+        id: compare
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -29,10 +33,12 @@ jobs:
             https://crates.io/api/v1/crates/full_moon | jq -er '.crate.max_stable_version')
           locked=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock","rb"))["package"] if p["name"]=="full_moon"))')
           base=$(cargo metadata --no-deps --locked --format-version 1 | jq -er '.packages[0].version | split("-")[0]')
+          updates=""
           report() {
             local result=Current
             if [[ "$2" != "$3" ]]; then
               result="Review update"
+              updates+="$1 $3 "
               echo "::warning::$1 changed from $2 to $3"
             fi
             echo "| [$1]($4) | $2 | $3 | $result |" >> "$GITHUB_STEP_SUMMARY"
@@ -44,6 +50,9 @@ jobs:
           report full_moon "$locked" "$moon" https://crates.io/crates/full_moon
           report Luau 0.751 "$luau" https://github.com/luau-lang/luau/releases
           report Luau-LSP 1.71.0 "$lsp" https://github.com/JohnnyMorganz/luau-lsp/releases
+          rfc=$(gh api repos/luau-lang/rfcs/commits --jq '.[0].sha')
+          report RFCs ca29938ff7bf7bb4fb8175c278b0ef24d3ce4561 "$rfc" https://github.com/luau-lang/rfcs/commits
+          echo "updates=$updates" >> "$GITHUB_OUTPUT"
           cd "$RUNNER_TEMP"
           asset=$(jq -ec '.assets[] | select(.name=="luau-lsp-linux-x86_64.zip")' lsp.json)
           digest=$(jq -er '.digest' <<< "$asset")
@@ -53,8 +62,15 @@ jobs:
           unzip -p lsp.zip luau-lsp > luau-lsp
           chmod +x luau-lsp
       - name: Test module exports and build StyLua
+        id: exports
         run: |
-          cargo test --locked --all-features --test test_luau_exports
+          set -eo pipefail
+          if ! cargo test --locked --all-features --test test_luau_exports 2>&1 | tee "$RUNNER_TEMP/tests"; then
+            if grep -q '^test result: FAILED' "$RUNNER_TEMP/tests"; then
+              echo "diagnostics=$(tail -c 4000 "$RUNNER_TEMP/tests" | base64 -w0)" >> "$GITHUB_OUTPUT"
+            fi
+            exit 1
+          fi
           cargo build --locked --all-features --bin stylua
       - name: Check the original and formatted module with Luau LSP
         run: |
@@ -68,3 +84,77 @@ jobs:
               --flag:LuauExportValueSyntax=true --flag:LuauExportValueTypecheck=true "$file"
           done
           echo 'Export tests, repeat formatting and Luau LSP analysis passed.' >> "$GITHUB_STEP_SUMMARY"
+
+  upstream:
+    needs: compatibility
+    if: always() && github.event.repository.has_issues && github.ref == 'refs/heads/main' && needs.compatibility.outputs.updates != '' && github.repository == 'neilb-dev/StyLua-Beta'
+    permissions:
+      issues: write
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPDATES: ${{ needs.compatibility.outputs.updates }}
+    steps:
+      - run: |
+          title="Review upstream Luau compatibility $(echo "$UPDATES" | sha256sum | cut -c1-12)"
+          found=$(gh issue list -R "$GITHUB_REPOSITORY" --state all --search "in:title \"$title\"" --json title --jq 'length')
+          if [[ "$found" == 0 ]]; then
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" \
+              --body "Review $UPDATES against our baselines. See $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID and https://github.com/luau-lang/rfcs/commits for proposed syntax."
+          fi
+
+  prepare:
+    needs: compatibility
+    if: github.repository == 'neilb-dev/StyLua-Beta' && github.ref == 'refs/heads/main' && vars.AUTO_RELEASE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency: prepare-beta
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ secrets.MAINTENANCE_TOKEN }}
+        run: |
+          version=$(python3 .github/beta.py prepare)
+          [[ -n "$version" ]] || exit 0
+          branch="automation/beta-$version"
+          existing=$(gh pr list --head "$branch" --state all --json number --jq length)
+          [[ "$existing" == 0 ]] || exit 0
+          git add Cargo.toml Cargo.lock
+          bash .github/open-pr.sh "$branch" "Prepare StyLua $version" "Generated beta increment after daily compatibility checks."
+
+  propose:
+    needs: compatibility
+    if: >-
+      failure() && needs.compatibility.outputs.diagnostics != '' &&
+      github.repository == 'neilb-dev/StyLua-Beta' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'schedule' && github.run_attempt == 1 && vars.AI_FIXES == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency: propose-export-fix
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ secrets.MAINTENANCE_TOKEN }}
+        run: |
+          count=$(gh pr list --head "automation/exports-$GITHUB_SHA" --state all --json number --jq length)
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+      - if: steps.check.outputs.count == '0'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          LOG_DATA: ${{ needs.compatibility.outputs.diagnostics }}
+        run: |
+          test -n "$OPENAI_API_KEY"
+          DIAGNOSTICS=$(echo "$LOG_DATA" | base64 -d) python3 .github/propose.py
+      - if: steps.check.outputs.count == '0'
+        env:
+          GH_TOKEN: ${{ secrets.MAINTENANCE_TOKEN }}
+        run: |
+          git add src/formatters/luau.rs tests/test_luau_exports.rs
+          bash .github/open-pr.sh "automation/exports-$GITHUB_SHA" "Review proposed Luau export fix" \
+            "AI-generated patch and regression test. Review code and CI results before merging."
