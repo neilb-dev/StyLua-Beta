@@ -37,7 +37,7 @@ jobs:
           version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
           test "$GITHUB_REF_NAME" = "v$version"
-      - run: python3 .github/test_automation.py
+      - run: python3 -m unittest discover -s .github -p 'test_*.py'
       - run: cargo fmt --all -- --check
       - run: cargo test --locked --all-features
         env:
@@ -45,7 +45,11 @@ jobs:
 
   build:
     name: Build ${{ matrix.platform }}
-    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    runs-on: ${{ matrix.platform == 'macos-aarch64' && github.run_attempt > 1 && 'macos-15-intel' || matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -61,6 +65,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Ensure fallback cannot bypass a native build or smoke test failure
+        if: matrix.platform == 'macos-aarch64' && github.run_attempt > 1 && runner.arch == 'X64'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B - <<'PYTHON'
+          import os, sys
+          sys.path.insert(0, ".github")
+          from recovery import api, runner_shortage
+          jobs = api(f"actions/runs/{os.environ['GITHUB_RUN_ID']}/attempts/1/jobs")["jobs"]
+          native, = [job for job in jobs if job["name"] == "Build macos-aarch64"]
+          if native["conclusion"] != "success" and not runner_shortage(native):
+              sys.exit("Native ARM validation failed or was interrupted. Start a fresh workflow run.")
+          PYTHON
       - run: rustup target add ${{ matrix.target }}
       - run: cargo build --release --locked --all-features --bin stylua --target ${{ matrix.target }}
       - name: Verify the binary and package it
@@ -72,11 +90,17 @@ jobs:
           mkdir staging
           cp "target/${{ matrix.target }}/release/$binary" LICENSE.md LUAU-EXPORTS.md staging/
           cd staging
-          "./$binary" --version
-          printf 'export const n=2\nexport local a=1\nexport function f() return a+n end\n' |
-            "./$binary" --verify - > ../formatted.luau
-          grep -q '^export function f()' ../formatted.luau
-          "./$binary" --syntax Luau --check --verify ../formatted.luau
+          if [[ "$RUNNER_OS" == macOS && "${{ matrix.platform }}" == macos-aarch64 && "$(uname -m)" == x86_64 ]]; then
+            lipo "$binary" -verify_arch arm64
+            codesign --verify --strict "$binary"
+            echo "Cross-compiled ARM64 on Intel. Native execution unavailable." >> "$GITHUB_STEP_SUMMARY"
+          else
+            "./$binary" --version
+            printf 'export const n=2\nexport local a=1\nexport function f() return a+n end\n' |
+              "./$binary" --verify - > ../formatted.luau
+            grep -q '^export function f()' ../formatted.luau
+            "./$binary" --syntax Luau --check --verify ../formatted.luau
+          fi
           archive="../stylua-${{ matrix.platform }}.zip"
           if [[ "$RUNNER_OS" == Windows ]]; then
             7z a "$archive" "$binary" LICENSE.md LUAU-EXPORTS.md
