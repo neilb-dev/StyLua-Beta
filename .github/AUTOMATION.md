@@ -6,7 +6,22 @@ workflow compares release versions and the latest Luau RFC repository commit.
 An RFC commit is a review signal, including documentation changes. Update the
 reviewed SHA in maintenance.yml after reviewing proposals. Changed baselines
 produce tracking issues. Failed main and release runs update an open issue.
-Close failure issues manually after recovery.
+A successful run closes the matching Actions bot failure issue. Tag failures
+are tracked separately. Pull requests cannot close main issues. Upstream review
+issues still need manual review.
+
+## Hosted runner shortages
+
+Follow up on CI retries once when all failed jobs were unassigned and GitHub
+explicitly reported a runner acquisition failure. It reads job metadata on main
+and never checks out PR code. Test and build failures require investigation.
+A manual cancellation of the workflow does not trigger a retry.
+
+Apple Silicon builds start on native hardware. On a retry the Intel Mac runner
+cross-compiles for aarch64-apple-darwin and checks the architecture and signature.
+It cannot execute the ARM binary. A failed native smoke test blocks this fallback.
+Use a fresh workflow dispatch for a new native check. Publishing still requires
+the test job, all six builds and all six intact ZIP files.
 
 ## Optional automation
 
@@ -43,4 +58,4 @@ maintainers. A required approval will also pause automatic merges.
 
 Run Actions → Daily Luau compatibility → Run workflow on main to check the
 configuration. This can open issues and a version PR when enabled.
-Run `python3 -B .github/test_automation.py` locally from the repository root.
+Run `python3 -B -m unittest discover -s .github` locally from the repository root.
